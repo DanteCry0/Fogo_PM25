@@ -71,7 +71,7 @@ def corr_lag(days, fires, pm, lag):
     t = r * math.sqrt((len(a) - 2) / (1 - r * r)) if r is not None and abs(r) < 1 and len(a) > 2 else None
     return {'lag': lag, 'n': len(a), 'pearson': r, 'spearman': s, 'signif': bool(t is not None and abs(t) >= 2)}
 
-def analyze(pm_rows, fire_rows, name, muni=''):
+def analyze(pm_rows, fire_rows, name, muni='', start=None, end=None):
     if not pm_rows or not fire_rows: raise ValueError('Arquivo vazio.')
     if muni:
         import unicodedata
@@ -94,10 +94,15 @@ def analyze(pm_rows, fire_rows, name, muni=''):
         if d: fires[d] = fires.get(d, 0) + 1
     if not pm or not fires: raise ValueError('Sem datas válidas.')
     d0, d1 = min(min(pm), min(fires)), max(max(pm), max(fires))
+    p = lambda x: datetime.strptime(x, '%Y-%m-%d').date()
+    if start: d0 = max(d0, p(start))
+    if end: d1 = min(d1, p(end))
+    if d1 < d0: raise ValueError('Os arquivos não têm período em comum.')
     days = [d0 + timedelta(days=i) for i in range((d1 - d0).days + 1)]
     lags = [corr_lag(days, fires, pm, L) for L in (0, 1, 2)]
     best = max(lags, key=lambda x: -2 if x['pearson'] is None else x['pearson'])
-    pm_vals = list(pm.values())
+    pm_vals = [pm[d] for d in days if d in pm]
+    if not pm_vals: raise ValueError('Sem PM2.5 no período analisado.')
     pm_score = 100 * sum(v > OMS_PM25 for v in pm_vals) / len(pm_vals)   # % dias acima do limite OMS
     fire_score = 100 * sum(1 for d in days if fires.get(d, 0) > 0) / len(days)  # % dias com focos
     icfp = 0.5 * pm_score + 0.5 * fire_score
@@ -112,7 +117,7 @@ def analyze(pm_rows, fire_rows, name, muni=''):
             'pm': [round(pm[d], 1) if d in pm else None for d in days],
             'fires': [fires.get(d, 0) for d in days],
             'fire_points': fp, 'pm_points': pp,
-            'lags': lags, 'best': best, 'total_fires': sum(fires.values()),
+            'lags': lags, 'best': best, 'total_fires': sum(fires.get(d, 0) for d in days),
             'pm_mean': sum(pm_vals) / len(pm_vals), 'pm_max': max(pm_vals),
             'pm_score': pm_score, 'fire_score': fire_score, 'icfp': icfp, 'class': cls}
 
@@ -122,8 +127,8 @@ def index(): return render_template('index.html')
 @app.route('/api/analyze', methods=['POST'])
 def api_analyze():
     try:
-        return jsonify(analyze(read_rows(request.files['pm']), read_rows(request.files['fires']),
-                               request.form.get('name') or 'Região', request.form.get('muni', '').strip()))
+        j = request.get_json(force=True)
+        return jsonify(analyze(j['pm_rows'], j['fire_rows'], j.get('name') or 'Região', '', j.get('start'), j.get('end')))
     except Exception as e:
         return jsonify({'error': str(e)}), 400
 
