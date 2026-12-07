@@ -1,0 +1,64 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fogo × PM2.5</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1"></script>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#f4f4f2;color:#222}
+header{background:#7a1f12;color:#fff;padding:14px 20px}h1{margin:0;font-size:20px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:16px}
+@media(max-width:900px){.grid{grid-template-columns:1fr}}
+.card{background:#fff;border-radius:10px;padding:14px;box-shadow:0 1px 4px #0002}
+.card input[type=text]{width:100%;box-sizing:border-box;margin:2px 0 6px;padding:5px}
+label{font-size:13px;display:block}button{padding:7px 12px;margin:6px 6px 0 0;cursor:pointer}
+.map{height:280px;margin:10px 0;border-radius:8px}.kpi{display:flex;gap:10px;flex-wrap:wrap}
+.kpi div{background:#f4f4f2;border-radius:8px;padding:8px 12px;font-size:13px}.kpi b{display:block;font-size:20px}
+.err{color:#b00020;font-size:13px}small{color:#666}
+</style></head><body>
+<header><h1>Fogo e poluição atmosférica: PM2.5 × focos de queimadas</h1></header>
+<div class="grid" id="grid"></div>
+<script>
+const COR={Baixa:'#2e7d32',Moderada:'#f9a825',Alta:'#ef6c00',Crítica:'#b71c1c'};
+const grid=document.getElementById('grid');
+['a','b'].forEach(k=>{
+ const c=document.createElement('div');c.className='card';
+ c.innerHTML=`<h3>Região ${k.toUpperCase()}</h3>
+ <label>Nome <input type=text name=name value="Região ${k.toUpperCase()}"></label>
+ <label>Município (filtra focos, opcional) <input type=text name=muni></label>
+ <label>PM2.5 (.csv/.geojson) <input type=file name=pm></label>
+ <label>Focos (.csv/.geojson) <input type=file name=fires></label>
+ <button class=go>Analisar</button><button class=ex>Usar exemplo (dados sintéticos)</button>
+ <div class=err></div><div class=out></div>`;
+ grid.appendChild(c);
+ const show=d=>render(c.querySelector('.out'),d), err=m=>c.querySelector('.err').textContent=m||'';
+ c.querySelector('.go').onclick=async()=>{err();const fd=new FormData();
+  for(const n of ['name','muni','pm','fires']){const e=c.querySelector(`[name=${n}]`);fd.append(n,n==='pm'||n==='fires'?e.files[0]:e.value)}
+  const r=await fetch('/api/analyze',{method:'POST',body:fd});const j=await r.json();j.error?err(j.error):show(j)};
+ c.querySelector('.ex').onclick=async()=>{err();const j=await (await fetch('/api/example/regiao_'+k)).json();j.error?err(j.error):show(j)};
+});
+function render(el,d){
+ const f=x=>x==null?'–':x.toFixed(2), b=d.best;
+ el.innerHTML=`<h3>${d.name}</h3><div class=kpi>
+ <div>ICFP<b style="color:${COR[d.class]}">${d.icfp.toFixed(0)}/100</b>${d.class}</div>
+ <div>Correlação (Spearman, lag 0)<b>${f(d.lags[0].spearman)}</b></div>
+ <div>Melhor lag (Pearson)<b>${b.lag} d: ${f(b.pearson)}</b>${b.signif?'significativa':'não significativa'}</div>
+ <div>PM2.5 médio / máx<b>${d.pm_mean.toFixed(1)} / ${d.pm_max.toFixed(1)}</b>µg/m³</div>
+ <div>Focos<b>${d.total_fires}</b></div></div>
+ <small>ICFP = 0,5·(% dias PM2.5 &gt; 15 µg/m³ = ${d.pm_score.toFixed(0)}%) + 0,5·(% dias com focos = ${d.fire_score.toFixed(0)}%)</small>
+ <div class=map></div><canvas></canvas><canvas></canvas>`;
+ const m=L.map(el.querySelector('.map'));L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OSM'}).addTo(m);
+ const pts=[];
+ d.pm_points.forEach(([la,lo,v])=>{pts.push([la,lo]);L.circleMarker([la,lo],{radius:6,color:'#1565c0',fillColor:v>15?'#1565c0':'#90caf9',fillOpacity:.6,weight:1}).bindPopup('PM2.5: '+v+' µg/m³').addTo(m)});
+ d.fire_points.forEach(([la,lo])=>{pts.push([la,lo]);L.circleMarker([la,lo],{radius:3,color:'#d84315',fillOpacity:.8,weight:1}).addTo(m)});
+ pts.length?m.fitBounds(pts):m.setView([-15,-55],4);
+ const [c1,c2]=el.querySelectorAll('canvas');
+ new Chart(c1,{data:{labels:d.days,datasets:[
+  {type:'line',label:'PM2.5 (µg/m³)',data:d.pm,borderColor:'#1565c0',yAxisID:'y',spanGaps:true,tension:.2},
+  {type:'line',label:'Limite OMS (15)',data:d.days.map(()=>15),borderColor:'#888',borderDash:[5,5],pointRadius:0,yAxisID:'y'},
+  {type:'bar',label:'Focos/dia',data:d.fires,backgroundColor:'#d84315aa',yAxisID:'y1'}]},
+  options:{scales:{y:{title:{display:true,text:'PM2.5'}},y1:{position:'right',grid:{drawOnChartArea:false},title:{display:true,text:'Focos'}}}}});
+ new Chart(c2,{type:'scatter',data:{datasets:[{label:'Focos × PM2.5 (mesmo dia)',backgroundColor:'#7a1f12',
+  data:d.days.map((_,i)=>({x:d.fires[i],y:d.pm[i]})).filter(p=>p.y!=null)}]},
+  options:{scales:{x:{title:{display:true,text:'Focos/dia'}},y:{title:{display:true,text:'PM2.5'}}}}});
+}
+</script></body></html>
