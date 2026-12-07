@@ -7,11 +7,13 @@ OMS_PM25 = 15.0  # limite OMS 2021 para média de 24 h (µg/m³)
 C_DATE = ['data_hora_gmt', 'datahora', 'data_hora', 'datetime', 'timestamp', 'date', 'data', 'time']
 C_LAT = ['lat', 'latitude']
 C_LON = ['lon', 'long', 'lng', 'longitude']
-C_PM = ['pm25', 'pm2.5', 'pm2_5', 'pm_2_5', 'mp25', 'mp2.5', 'concentracao', 'value', 'valor']
+C_PM = ['pm2_5_reanalise', 'pm25', 'pm2.5', 'pm2_5', 'pm_2_5', 'mp25', 'mp2.5', 'concentracao', 'value', 'valor']
 
 def read_rows(f):
     name = (f.filename or '').lower()
-    text = f.read().decode('utf-8-sig', errors='replace')
+    raw = f.read()
+    try: text = raw.decode('utf-8-sig')
+    except UnicodeDecodeError: text = raw.decode('latin-1')
     if name.endswith(('.geojson', '.json')):
         rows = []
         for ft in json.loads(text).get('features', []):
@@ -38,7 +40,7 @@ def num(x):
 
 def day(s):
     s = str(s).strip()
-    for fmt, n in (('%Y-%m-%d', 10), ('%d/%m/%Y', 10)):
+    for fmt, n in (('%Y-%m-%d', 10), ('%Y/%m/%d', 10), ('%d/%m/%Y', 10)):
         try: return datetime.strptime(s[:n], fmt).date()
         except Exception: pass
     return None
@@ -72,8 +74,13 @@ def corr_lag(days, fires, pm, lag):
 def analyze(pm_rows, fire_rows, name, muni=''):
     if not pm_rows or not fire_rows: raise ValueError('Arquivo vazio.')
     if muni:
-        mc = pick(fire_rows, ['municipio', 'município'])
-        if mc: fire_rows = [r for r in fire_rows if muni.lower() in str(r.get(mc, '')).lower()]
+        import unicodedata
+        nz = lambda t: unicodedata.normalize('NFD', str(t)).encode('ascii', 'ignore').decode().lower().strip()
+        def filt(rows):
+            mc = pick(rows, ['municipio'])
+            return [r for r in rows if nz(muni) in nz(r.get(mc, ''))] if mc else rows
+        fire_rows, pm_rows = filt(fire_rows), filt(pm_rows)
+        if not fire_rows or not pm_rows: raise ValueError('Município não encontrado nos arquivos.')
     dc, pc = pick(pm_rows, C_DATE), pick(pm_rows, C_PM)
     fd = pick(fire_rows, C_DATE)
     if not (dc and pc and fd): raise ValueError(f'Colunas não encontradas. PM: data={dc}, pm2.5={pc}; focos: data={fd}.')
@@ -98,10 +105,13 @@ def analyze(pm_rows, fire_rows, name, muni=''):
     pts = lambda rows: [[la, lo, v] for r in rows[:3000]
                         for la, lo, v in [(num(r.get(pick(rows, C_LAT))), num(r.get(pick(rows, C_LON))), num(r.get(pc)) if rows is pm_rows else 1)]
                         if la is not None and lo is not None]
+    fp, pp = pts(fire_rows), pts(pm_rows)
+    if not pp and fp:  # SISAM municipal não tem coordenadas: marcador no centro dos focos
+        pp = [[sum(p[0] for p in fp) / len(fp), sum(p[1] for p in fp) / len(fp), round(sum(pm_vals) / len(pm_vals), 1)]]
     return {'name': name, 'days': [d.isoformat() for d in days],
             'pm': [round(pm[d], 1) if d in pm else None for d in days],
             'fires': [fires.get(d, 0) for d in days],
-            'fire_points': pts(fire_rows), 'pm_points': pts(pm_rows),
+            'fire_points': fp, 'pm_points': pp,
             'lags': lags, 'best': best, 'total_fires': sum(fires.values()),
             'pm_mean': sum(pm_vals) / len(pm_vals), 'pm_max': max(pm_vals),
             'pm_score': pm_score, 'fire_score': fire_score, 'icfp': icfp, 'class': cls}
