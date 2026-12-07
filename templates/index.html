@@ -21,23 +21,27 @@ label{font-size:13px;display:block}button{padding:7px 12px;margin:6px 6px 0 0;cu
 <script>
 const COR={Baixa:'#2e7d32',Moderada:'#f9a825',Alta:'#ef6c00',Crítica:'#b71c1c'};
 const grid=document.getElementById('grid');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const nz=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim();
 function iso(s){s=String(s||'').trim();let m=s.match(/^(\d{4})[-\/](\d{2})[-\/](\d{2})/);if(m)return m[1]+'-'+m[2]+'-'+m[3];m=s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);return m?m[3]+'-'+m[2]+'-'+m[1]:null}
 const readCsv=f=>new Promise((ok,no)=>Papa.parse(f,{header:true,skipEmptyLines:true,transformHeader:h=>h.replace('\ufeff','').trim().toLowerCase(),complete:r=>ok(r.data),error:no}));
 const rng=(rows,col)=>{let a=null,b=null;for(const r of rows){const d=iso(r[col]);if(d){if(!a||d<a)a=d;if(!b||d>b)b=d}}return [a,b]};
 ['a','b'].forEach(k=>{
  const c=document.createElement('div');c.className='card';
- c.innerHTML=`<h3>Região ${k.toUpperCase()}</h3>
+ c.innerHTML=`<h3 class=ttl>Região ${k.toUpperCase()}</h3>
+ <label>Nome da região <input type=text name=rname placeholder="Ex.: Santarém"></label>
  <label>PM2.5 – CSV do SISAM <input type=file name=pm accept=".csv"></label>
  <label>Focos – CSV do BDQueimadas <input type=file name=fires accept=".csv"></label>
  <label>Estado <select name=state></select></label>
  <label>Município (opcional) <select name=muni><option value="">Todos do estado</option></select></label>
+ <label>Satélite <select name=sat></select></label>
  <label>Período: de <input type=date name=d0> até <input type=date name=d1></label>
  <button class=go>Analisar</button><button class=ex>Usar exemplo (dados sintéticos)</button>
  <div class=err></div><div class=out></div>`;
  grid.appendChild(c);
  const $=n=>c.querySelector(`[name=${n}]`), msg=(m,ok)=>{const e=c.querySelector('.err');e.textContent=m||'';e.style.color=ok?'#555':'#b00020'};
  const D={};
+ $('rname').oninput=()=>c.querySelector('.ttl').textContent=$('rname').value.trim()||'Região '+k.toUpperCase();
  const fillMuni=()=>{const st=nz($('state').value);const ms=[...new Set(D.p.filter(r=>nz(r.estado)===st).map(r=>r.municipio))].sort();
   $('muni').innerHTML='<option value="">Todos do estado</option>'+ms.map(m=>`<option>${m}</option>`).join('')};
  const load=async()=>{
@@ -47,32 +51,36 @@ const rng=(rows,col)=>{let a=null,b=null;for(const r of rows){const d=iso(r[col]
    if(!D.f[0]||!('datahora' in D.f[0]))throw new Error('CSV de focos sem a coluna DataHora. Colunas: '+Object.keys(D.f[0]||{}).join(', '));
    const [a1,b1]=rng(D.p,'data'),[a2,b2]=rng(D.f,'datahora');D.start=a1>a2?a1:a2;D.end=b1<b2?b1:b2;
    for(const n of ['d0','d1']){$(n).min=D.start;$(n).max=D.end}$('d0').value=D.start;$('d1').value=D.end;
+   const cnt={};D.f.forEach(r=>{const s=r.satelite||'?';cnt[s]=(cnt[s]||0)+1});
+   $('sat').innerHTML='<option value="">Todos (o mesmo fogo pode ser contado por vários satélites)</option>'+Object.keys(cnt).sort().map(s=>`<option>${s}</option>`).join('');
+   if(cnt['AQUA_M-T'])$('sat').value='AQUA_M-T';
+   D.cnt=cnt;
    const sts=[...new Set(D.p.map(r=>r.estado))].filter(Boolean).sort();
    $('state').innerHTML=sts.map(s=>`<option>${s}</option>`).join('');fillMuni();
-   msg(`Arquivos lidos: ${D.p.length} linhas PM2.5, ${D.f.length} focos. Período em comum: ${D.start} a ${D.end}.`,1);
+   msg(`Arquivos lidos: ${D.p.length} linhas PM2.5, ${D.f.length} focos. Período em comum: ${D.start} a ${D.end}. Linhas por satélite: ${Object.entries(D.cnt).map(([k,v])=>k+' '+v).join(', ')}.`,1);
   }catch(e){msg(e.message)}};
  $('pm').onchange=load;$('fires').onchange=load;$('state').onchange=()=>D.p&&fillMuni();
  const show=d=>render(c.querySelector('.out'),d);
  c.querySelector('.go').onclick=async()=>{
   if(!D.p||!D.f)return msg('Selecione os dois arquivos primeiro.');
-  const st=nz($('state').value),mu=nz($('muni').value);
+  const st=nz($('state').value),mu=nz($('muni').value),sat=$('sat').value;
   const s0=$('d0').value||D.start,e0=$('d1').value||D.end;
   if(s0>e0)return msg('A data inicial é maior que a final.');
   const inR=d=>{const x=iso(d);return x&&x>=s0&&x<=e0};
   const ok=r=>nz(r.estado)===st&&(!mu||nz(r.municipio)===mu);
-  const body={name:$('muni').value||$('state').value,start:s0,end:e0,
+  const body={name:$('rname').value.trim()||$('muni').value||$('state').value,start:s0,end:e0,
    pm_rows:D.p.filter(r=>ok(r)&&inR(r.data)).map(r=>({data:r.data,municipio:r.municipio,pm2_5_reanalise:r.pm2_5_reanalise})),
-   fire_rows:D.f.filter(r=>ok(r)&&inR(r.datahora)).map(r=>({datahora:r.datahora,municipio:r.municipio,latitude:r.latitude,longitude:r.longitude}))};
+   fire_rows:D.f.filter(r=>ok(r)&&(!sat||r.satelite===sat)&&inR(r.datahora)).map(r=>({datahora:r.datahora,municipio:r.municipio,latitude:r.latitude,longitude:r.longitude}))};
   if(!body.fire_rows.length)return msg('Nenhum foco encontrado para essa seleção.');
   const txt=JSON.stringify(body);if(txt.length>4e6)return msg('Seleção grande demais; escolha um município.');
   try{msg('Calculando…',1);const r=await fetch('/api/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:txt});
    const t=await r.text();let j;try{j=JSON.parse(t)}catch{throw new Error('Servidor respondeu '+r.status+': '+t.slice(0,150))}
-   if(j.error)throw new Error(j.error);msg('');show(j)}catch(e){msg(e.message)}};
+   if(j.error)throw new Error(j.error);j.sub=[$('muni').value,$('state').value,sat?'Satélite '+sat:'todos os satélites'].filter(Boolean).join(' · ');msg('');show(j)}catch(e){msg(e.message)}};
  c.querySelector('.ex').onclick=async()=>{try{const j=await (await fetch('/api/example/regiao_'+k)).json();j.error?msg(j.error):(msg(''),show(j))}catch(e){msg(e.message)}};
 });
 function render(el,d){
  const f=x=>x==null?'–':x.toFixed(2), b=d.best;
- el.innerHTML=`<h3>${d.name}</h3><div class=kpi>
+ el.innerHTML=`<h3>${esc(d.name)}</h3><small>${esc(d.sub||'')}</small><div class=kpi>
  <div>ICFP<b style="color:${COR[d.class]}">${d.icfp.toFixed(0)}/100</b>${d.class}</div>
  <div>Correlação (Spearman, lag 0)<b>${f(d.lags[0].spearman)}</b></div>
  <div>Melhor lag (Pearson)<b>${b.lag} d: ${f(b.pearson)}</b>${b.signif?'significativa':'não significativa'}</div>
