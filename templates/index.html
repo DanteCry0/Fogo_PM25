@@ -3,6 +3,7 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1"></script>
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
 <style>
 body{font-family:system-ui,sans-serif;margin:0;background:#f4f4f2;color:#222}
 header{background:#7a1f12;color:#fff;padding:14px 20px}h1{margin:0;font-size:20px}
@@ -20,21 +21,49 @@ label{font-size:13px;display:block}button{padding:7px 12px;margin:6px 6px 0 0;cu
 <script>
 const COR={Baixa:'#2e7d32',Moderada:'#f9a825',Alta:'#ef6c00',Crítica:'#b71c1c'};
 const grid=document.getElementById('grid');
+const nz=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim();
+function iso(s){s=String(s||'').trim();let m=s.match(/^(\d{4})[-\/](\d{2})[-\/](\d{2})/);if(m)return m[1]+'-'+m[2]+'-'+m[3];m=s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);return m?m[3]+'-'+m[2]+'-'+m[1]:null}
+const readCsv=f=>new Promise((ok,no)=>Papa.parse(f,{header:true,skipEmptyLines:true,transformHeader:h=>h.replace('\ufeff','').trim().toLowerCase(),complete:r=>ok(r.data),error:no}));
+const rng=(rows,col)=>{let a=null,b=null;for(const r of rows){const d=iso(r[col]);if(d){if(!a||d<a)a=d;if(!b||d>b)b=d}}return [a,b]};
 ['a','b'].forEach(k=>{
  const c=document.createElement('div');c.className='card';
  c.innerHTML=`<h3>Região ${k.toUpperCase()}</h3>
- <label>Nome <input type=text name=name value="Região ${k.toUpperCase()}"></label>
- <label>Município (filtra focos, opcional) <input type=text name=muni></label>
- <label>PM2.5 (.csv/.geojson) <input type=file name=pm></label>
- <label>Focos (.csv/.geojson) <input type=file name=fires></label>
+ <label>PM2.5 – CSV do SISAM <input type=file name=pm accept=".csv"></label>
+ <label>Focos – CSV do BDQueimadas <input type=file name=fires accept=".csv"></label>
+ <label>Estado <select name=state></select></label>
+ <label>Município (opcional) <select name=muni><option value="">Todos do estado</option></select></label>
  <button class=go>Analisar</button><button class=ex>Usar exemplo (dados sintéticos)</button>
  <div class=err></div><div class=out></div>`;
  grid.appendChild(c);
- const show=d=>render(c.querySelector('.out'),d), err=m=>c.querySelector('.err').textContent=m||'';
- c.querySelector('.go').onclick=async()=>{err();const fd=new FormData();
-  for(const n of ['name','muni','pm','fires']){const e=c.querySelector(`[name=${n}]`);fd.append(n,n==='pm'||n==='fires'?e.files[0]:e.value)}
-  const r=await fetch('/api/analyze',{method:'POST',body:fd});const j=await r.json();j.error?err(j.error):show(j)};
- c.querySelector('.ex').onclick=async()=>{err();const j=await (await fetch('/api/example/regiao_'+k)).json();j.error?err(j.error):show(j)};
+ const $=n=>c.querySelector(`[name=${n}]`), msg=(m,ok)=>{const e=c.querySelector('.err');e.textContent=m||'';e.style.color=ok?'#555':'#b00020'};
+ const D={};
+ const fillMuni=()=>{const st=nz($('state').value);const ms=[...new Set(D.p.filter(r=>nz(r.estado)===st).map(r=>r.municipio))].sort();
+  $('muni').innerHTML='<option value="">Todos do estado</option>'+ms.map(m=>`<option>${m}</option>`).join('')};
+ const load=async()=>{
+  const fp=$('pm').files[0],ff=$('fires').files[0];if(!fp||!ff)return;
+  try{msg('Lendo arquivos…',1);D.p=await readCsv(fp);D.f=await readCsv(ff);
+   if(!D.p[0]||!('pm2_5_reanalise' in D.p[0]))throw new Error('CSV do SISAM sem a coluna pm2_5_reanalise. Colunas: '+Object.keys(D.p[0]||{}).join(', '));
+   if(!D.f[0]||!('datahora' in D.f[0]))throw new Error('CSV de focos sem a coluna DataHora. Colunas: '+Object.keys(D.f[0]||{}).join(', '));
+   const [a1,b1]=rng(D.p,'data'),[a2,b2]=rng(D.f,'datahora');D.start=a1>a2?a1:a2;D.end=b1<b2?b1:b2;
+   const sts=[...new Set(D.p.map(r=>r.estado))].filter(Boolean).sort();
+   $('state').innerHTML=sts.map(s=>`<option>${s}</option>`).join('');fillMuni();
+   msg(`Arquivos lidos: ${D.p.length} linhas PM2.5, ${D.f.length} focos. Período em comum: ${D.start} a ${D.end}.`,1);
+  }catch(e){msg(e.message)}};
+ $('pm').onchange=load;$('fires').onchange=load;$('state').onchange=()=>D.p&&fillMuni();
+ const show=d=>render(c.querySelector('.out'),d);
+ c.querySelector('.go').onclick=async()=>{
+  if(!D.p||!D.f)return msg('Selecione os dois arquivos primeiro.');
+  const st=nz($('state').value),mu=nz($('muni').value);
+  const ok=r=>nz(r.estado)===st&&(!mu||nz(r.municipio)===mu);
+  const body={name:$('muni').value||$('state').value,start:D.start,end:D.end,
+   pm_rows:D.p.filter(ok).map(r=>({data:r.data,municipio:r.municipio,pm2_5_reanalise:r.pm2_5_reanalise})),
+   fire_rows:D.f.filter(ok).map(r=>({datahora:r.datahora,municipio:r.municipio,latitude:r.latitude,longitude:r.longitude}))};
+  if(!body.fire_rows.length)return msg('Nenhum foco encontrado para essa seleção.');
+  const txt=JSON.stringify(body);if(txt.length>4e6)return msg('Seleção grande demais; escolha um município.');
+  try{msg('Calculando…',1);const r=await fetch('/api/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:txt});
+   const t=await r.text();let j;try{j=JSON.parse(t)}catch{throw new Error('Servidor respondeu '+r.status+': '+t.slice(0,150))}
+   if(j.error)throw new Error(j.error);msg('');show(j)}catch(e){msg(e.message)}};
+ c.querySelector('.ex').onclick=async()=>{try{const j=await (await fetch('/api/example/regiao_'+k)).json();j.error?msg(j.error):(msg(''),show(j))}catch(e){msg(e.message)}};
 });
 function render(el,d){
  const f=x=>x==null?'–':x.toFixed(2), b=d.best;
