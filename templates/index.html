@@ -32,6 +32,7 @@ const rng=(rows,col)=>{let a=null,b=null;for(const r of rows){const d=iso(r[col]
  <label>Focos – CSV do BDQueimadas <input type=file name=fires accept=".csv"></label>
  <label>Estado <select name=state></select></label>
  <label>Município (opcional) <select name=muni><option value="">Todos do estado</option></select></label>
+ <label>Período: de <input type=date name=d0> até <input type=date name=d1></label>
  <button class=go>Analisar</button><button class=ex>Usar exemplo (dados sintéticos)</button>
  <div class=err></div><div class=out></div>`;
  grid.appendChild(c);
@@ -45,6 +46,7 @@ const rng=(rows,col)=>{let a=null,b=null;for(const r of rows){const d=iso(r[col]
    if(!D.p[0]||!('pm2_5_reanalise' in D.p[0]))throw new Error('CSV do SISAM sem a coluna pm2_5_reanalise. Colunas: '+Object.keys(D.p[0]||{}).join(', '));
    if(!D.f[0]||!('datahora' in D.f[0]))throw new Error('CSV de focos sem a coluna DataHora. Colunas: '+Object.keys(D.f[0]||{}).join(', '));
    const [a1,b1]=rng(D.p,'data'),[a2,b2]=rng(D.f,'datahora');D.start=a1>a2?a1:a2;D.end=b1<b2?b1:b2;
+   for(const n of ['d0','d1']){$(n).min=D.start;$(n).max=D.end}$('d0').value=D.start;$('d1').value=D.end;
    const sts=[...new Set(D.p.map(r=>r.estado))].filter(Boolean).sort();
    $('state').innerHTML=sts.map(s=>`<option>${s}</option>`).join('');fillMuni();
    msg(`Arquivos lidos: ${D.p.length} linhas PM2.5, ${D.f.length} focos. Período em comum: ${D.start} a ${D.end}.`,1);
@@ -54,10 +56,13 @@ const rng=(rows,col)=>{let a=null,b=null;for(const r of rows){const d=iso(r[col]
  c.querySelector('.go').onclick=async()=>{
   if(!D.p||!D.f)return msg('Selecione os dois arquivos primeiro.');
   const st=nz($('state').value),mu=nz($('muni').value);
+  const s0=$('d0').value||D.start,e0=$('d1').value||D.end;
+  if(s0>e0)return msg('A data inicial é maior que a final.');
+  const inR=d=>{const x=iso(d);return x&&x>=s0&&x<=e0};
   const ok=r=>nz(r.estado)===st&&(!mu||nz(r.municipio)===mu);
-  const body={name:$('muni').value||$('state').value,start:D.start,end:D.end,
-   pm_rows:D.p.filter(ok).map(r=>({data:r.data,municipio:r.municipio,pm2_5_reanalise:r.pm2_5_reanalise})),
-   fire_rows:D.f.filter(ok).map(r=>({datahora:r.datahora,municipio:r.municipio,latitude:r.latitude,longitude:r.longitude}))};
+  const body={name:$('muni').value||$('state').value,start:s0,end:e0,
+   pm_rows:D.p.filter(r=>ok(r)&&inR(r.data)).map(r=>({data:r.data,municipio:r.municipio,pm2_5_reanalise:r.pm2_5_reanalise})),
+   fire_rows:D.f.filter(r=>ok(r)&&inR(r.datahora)).map(r=>({datahora:r.datahora,municipio:r.municipio,latitude:r.latitude,longitude:r.longitude}))};
   if(!body.fire_rows.length)return msg('Nenhum foco encontrado para essa seleção.');
   const txt=JSON.stringify(body);if(txt.length>4e6)return msg('Seleção grande demais; escolha um município.');
   try{msg('Calculando…',1);const r=await fetch('/api/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:txt});
@@ -73,7 +78,7 @@ function render(el,d){
  <div>Melhor lag (Pearson)<b>${b.lag} d: ${f(b.pearson)}</b>${b.signif?'significativa':'não significativa'}</div>
  <div>PM2.5 médio / máx<b>${d.pm_mean.toFixed(1)} / ${d.pm_max.toFixed(1)}</b>µg/m³</div>
  <div>Focos<b>${d.total_fires}</b></div></div>
- <small>ICFP = 0,5·(% dias PM2.5 &gt; 15 µg/m³ = ${d.pm_score.toFixed(0)}%) + 0,5·(% dias com focos = ${d.fire_score.toFixed(0)}%)</small>
+ <small>Período analisado: ${d.days[0]} a ${d.days[d.days.length-1]} (${d.days.length} dias)<br>ICFP = 0,5·(% dias PM2.5 &gt; 15 µg/m³ = ${d.pm_score.toFixed(0)}%) + 0,5·(% dias com focos = ${d.fire_score.toFixed(0)}%)</small>
  <div class=map></div><canvas></canvas><canvas></canvas>`;
  const m=L.map(el.querySelector('.map'));L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OSM'}).addTo(m);
  const pts=[];

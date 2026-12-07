@@ -99,7 +99,7 @@ def analyze(pm_rows, fire_rows, name, muni='', start=None, end=None):
     if end: d1 = min(d1, p(end))
     if d1 < d0: raise ValueError('Os arquivos não têm período em comum.')
     days = [d0 + timedelta(days=i) for i in range((d1 - d0).days + 1)]
-    lags = [corr_lag(days, fires, pm, L) for L in (0, 1, 2)]
+    lags = [corr_lag(days, fires, pm, L) for L in range(6)]
     best = max(lags, key=lambda x: -2 if x['pearson'] is None else x['pearson'])
     pm_vals = [pm[d] for d in days if d in pm]
     if not pm_vals: raise ValueError('Sem PM2.5 no período analisado.')
