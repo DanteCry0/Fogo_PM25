@@ -4,7 +4,8 @@ Aplicação web desenvolvida para o processo seletivo de Iniciação Científica
 
 - **Aplicação online:** [[Vercel]](https://fogo-pm-25.vercel.app/)
 - **Repositório:** [[GitHub]](https://github.com/DanteCry0/Fogo_PM25)
-- **Autora/Autor:** Dante Gabriel Silva
+- **Autor:** Dante Gabriel Silva
+- **Video** [[Video de entrega]](https://youtu.be/_ilR9dAlIzc)
 
 ---
 
